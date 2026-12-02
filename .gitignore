@@ -20,3 +20,6 @@ static/uploads/*
 .vscode/
 .idea/
 .DS_Store
+
+# Credenciais Firebase
+serviceAccountKey.json
