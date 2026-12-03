@@ -3,8 +3,6 @@ from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 
-load_dotenv()
-
 from dotenv import load_dotenv
 import firebase_admin
 from firebase_admin import credentials, firestore
@@ -12,6 +10,8 @@ from flask import Flask, abort, flash, redirect, render_template, request, sessi
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
+
+load_dotenv()
 
 from database import (
     carregar_usuarios,
@@ -445,29 +445,6 @@ def calcular():
     except (KeyError, ValueError):
         abort(400)
     return redirect(url_for("math", op=operacao, a=a, b=b))
-
-
-@app.route("/math/<op>/<float(signed=True):a>/<float(signed=True):b>")
-def math(op, a, b):
-    operacoes = {
-        "soma": (a + b, "Soma", "+"),
-        "subtracao": (a - b, "Subtração", "-"),
-        "multiplicacao": (a * b, "Multiplicação", "×"),
-    }
-
-    if op == "divisao":
-        resultado = "Não é possível dividir por zero." if b == 0 else a / b
-        nome, simbolo = "Divisão", "÷"
-    elif op in operacoes:
-        resultado, nome, simbolo = operacoes[op]
-    else:
-        abort(400)
-
-    return render_template(
-        "math.html", nome=nome, simbolo=simbolo,
-        a=a, b=b, resultado=resultado
-    )
-
 
 @app.route("/calcular-imc", methods=["POST"])
 @login_required
