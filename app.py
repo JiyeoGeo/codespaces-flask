@@ -1,8 +1,18 @@
-import json
 import os
 from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
+
+load_dotenv()
+
+from database import (
+    carregar_usuarios,
+    salvar_usuarios,
+    buscar_id,
+    buscar_email,
+    proximo_id,
+    migrar_json_para_firestore,
+)
 
 from dotenv import load_dotenv
 import firebase_admin
@@ -12,10 +22,7 @@ from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-load_dotenv()
-
 BASE_DIR = Path(__file__).resolve().parent
-DATABASE = BASE_DIR / "data" / "database.json"
 UPLOADS = BASE_DIR / "static" / "uploads"
 AVATAR = "static/images/default_avatar.png"
 EXTENSOES_PERMITIDAS = {"png", "jpg", "jpeg", "webp"}
@@ -35,141 +42,6 @@ if not app.config["SECRET_KEY"]:
     raise RuntimeError("Configure SECRET_KEY no arquivo .env.")
 
 csrf = CSRFProtect(app)
-
-
-# FIREBASE / CLOUD FIRESTORE ------------------------------------------
-
-# A chave fica fora do GitHub. No Codespaces, deixe serviceAccountKey.json
-# na raiz do projeto ou informe outro caminho em FIREBASE_CREDENTIALS.
-CAMINHO_CHAVE = Path(os.getenv(
-    "FIREBASE_CREDENTIALS",
-    str(BASE_DIR / "serviceAccountKey.json")
-))
-if not CAMINHO_CHAVE.is_absolute():
-    CAMINHO_CHAVE = BASE_DIR / CAMINHO_CHAVE
-
-if not firebase_admin._apps:
-    if CAMINHO_CHAVE.is_file():
-        credencial = credentials.Certificate(str(CAMINHO_CHAVE))
-        firebase_admin.initialize_app(credencial)
-    else:
-        raise RuntimeError(
-            "Chave do Firebase não encontrada. Coloque serviceAccountKey.json "
-            "na raiz do projeto ou configure FIREBASE_CREDENTIALS."
-        )
-
-db = firestore.client()
-COLECAO_USUARIOS = db.collection("usuarios")
-
-
-# BANCO DE DADOS ------------------------------------------------------
-
-def carregar_usuarios():
-    """Carrega todos os usuários da coleção usuarios do Firestore."""
-    usuarios = []
-    for documento in COLECAO_USUARIOS.stream():
-        usuario = documento.to_dict() or {}
-        # Mantém o ID numérico que o restante do sistema já utiliza.
-        if "id" not in usuario:
-            try:
-                usuario["id"] = int(documento.id)
-            except ValueError:
-                continue
-        usuarios.append(usuario)
-
-    return sorted(usuarios, key=lambda u: int(u.get("id", 0)))
-
-
-def salvar_usuarios(usuarios):
-    """
-    Sincroniza a lista recebida com a coleção do Firestore.
-    Os IDs numéricos existentes são usados como IDs dos documentos.
-    """
-    ids_presentes = {str(int(usuario["id"])) for usuario in usuarios}
-
-    operacoes = []
-    for usuario in usuarios:
-        documento_id = str(int(usuario["id"]))
-        operacoes.append(("set", documento_id, usuario))
-
-    # Mantém o comportamento anterior de salvar a lista completa.
-    for documento in COLECAO_USUARIOS.stream():
-        if documento.id not in ids_presentes:
-            operacoes.append(("delete", documento.id, None))
-
-    # Divide em lotes para respeitar o limite de operações por batch.
-    for inicio in range(0, len(operacoes), 400):
-        lote = db.batch()
-        for tipo, documento_id, dados in operacoes[inicio:inicio + 400]:
-            referencia = COLECAO_USUARIOS.document(documento_id)
-            if tipo == "set":
-                lote.set(referencia, dados)
-            else:
-                lote.delete(referencia)
-        lote.commit()
-
-
-def migrar_json_para_firestore():
-    """
-    Importa o database.json apenas quando a coleção usuarios está vazia.
-    O JSON permanece intacto como cópia de segurança.
-    """
-    if next(COLECAO_USUARIOS.limit(1).stream(), None) is not None:
-        print("Firestore já contém usuários; migração automática ignorada.")
-        return
-
-    if not DATABASE.exists():
-        print("database.json não encontrado; nenhuma migração necessária.")
-        return
-
-    with DATABASE.open(encoding="utf-8") as arquivo:
-        usuarios_json = json.load(arquivo)
-
-    if not isinstance(usuarios_json, list):
-        raise ValueError("database.json precisa conter uma lista de usuários.")
-
-    if not usuarios_json:
-        print("database.json está vazio; não há usuários para migrar.")
-        return
-
-    # Preserva os campos e tipos originais, inclusive id numérico e booleanos.
-    salvar_usuarios(usuarios_json)
-    print(f"Migração concluída: {len(usuarios_json)} usuário(s) transferido(s).")
-
-
-def proximo_id(usuarios):
-    return max((int(u.get("id", 0)) for u in usuarios), default=0) + 1
-
-
-def buscar_id(user_id, incluir_inativos=False):
-    if user_id is None:
-        return None
-    try:
-        documento = COLECAO_USUARIOS.document(str(int(user_id))).get()
-    except (TypeError, ValueError):
-        return None
-
-    if not documento.exists:
-        return None
-
-    usuario = documento.to_dict() or {}
-    usuario.setdefault("id", int(documento.id))
-    if not incluir_inativos and usuario.get("excluido", False):
-        return None
-    return usuario
-
-
-def buscar_email(email, ignorar_id=None):
-    email = email.strip().lower()
-    return next(
-        (
-            usuario for usuario in carregar_usuarios()
-            if usuario.get("email", "").strip().lower() == email
-            and int(usuario.get("id", 0)) != int(ignorar_id or -1)
-        ),
-        None,
-    )
-
 
 def usuario_publico(usuario):
     if not usuario:
