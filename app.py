@@ -5,6 +5,14 @@ from pathlib import Path
 
 load_dotenv()
 
+from dotenv import load_dotenv
+import firebase_admin
+from firebase_admin import credentials, firestore
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask_wtf.csrf import CSRFProtect
+from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
+
 from database import (
     carregar_usuarios,
     salvar_usuarios,
@@ -13,14 +21,6 @@ from database import (
     proximo_id,
     migrar_json_para_firestore,
 )
-
-from dotenv import load_dotenv
-import firebase_admin
-from firebase_admin import credentials, firestore
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
-from flask_wtf.csrf import CSRFProtect
-from werkzeug.security import check_password_hash, generate_password_hash
-from werkzeug.utils import secure_filename
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOADS = BASE_DIR / "static" / "uploads"
